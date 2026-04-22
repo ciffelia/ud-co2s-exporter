@@ -1,13 +1,10 @@
 package main
 
 import (
-	"net/http"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
-	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promauto"
-	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
 type metrics struct {
@@ -44,25 +41,4 @@ func updateMetrics(m *metrics, ts time.Time, msg *message) {
 	m.temperature.Set(msg.temperature)
 	m.humidity.Set(msg.humidity)
 	m.lastReadTimestamp.Set(float64(ts.Unix()))
-}
-
-func createMetricsServer(addr string) (*http.Server, *metrics) {
-	reg := prometheus.NewRegistry()
-	reg.MustRegister(
-		collectors.NewGoCollector(),
-		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
-	)
-
-	m := newMetrics(reg)
-
-	mux := http.NewServeMux()
-	mux.Handle("/metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
-
-	server := &http.Server{
-		Addr:              addr,
-		Handler:           mux,
-		ReadHeaderTimeout: 5 * time.Second,
-	}
-
-	return server, m
 }

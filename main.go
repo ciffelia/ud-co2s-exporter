@@ -1,130 +1,146 @@
 package main
 
 import (
+	"bufio"
 	"context"
-	"errors"
+	"io"
 	"log"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
-	"strings"
-	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
 func main() {
-	os.Exit(run())
-}
+	device, listenAddr := parseArgs()
 
-func run() int {
-	if len(os.Args) < 2 || len(os.Args) > 3 {
-		log.Fatalf("usage: %v /path/to/serial_device [listen_addr]", os.Args[0])
-	}
-	device := os.Args[1]
-	listenAddr := ":9126"
-	if len(os.Args) == 3 {
-		listenAddr = os.Args[2]
-	}
+	signals := []os.Signal{syscall.SIGHUP, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM}
+	ctx, stop := signal.NotifyContext(context.Background(), signals...)
+	defer stop()
 
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGHUP, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM)
-	defer signal.Stop(sigCh)
+	// Set up Prometheus metrics registry and collectors.
+	reg := prometheus.NewRegistry()
+	reg.MustRegister(
+		collectors.NewGoCollector(),
+		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
+	)
+	m := newMetrics(reg)
 
-	p, err := openSerialPort(device)
+	// Open serial port to the UD-CO2S device.
+	port, err := openSerialPort(device)
 	if err != nil {
 		log.Panicf("failed to open serial device `%v`: %+v", device, err)
 	}
-	defer p.Close()
+	defer port.Close()
 	log.Println("serial port opened")
 
-	s, err := startDevice(p)
+	// Start reading from the device and updating metrics.
+	scanner, err := startDevice(port)
 	if err != nil {
 		log.Panicf("failed to start device: %+v", err)
 	}
-	deviceStopped := false
 	defer func() {
-		if deviceStopped {
-			return
-		}
-		if err := stopDevice(p, s); err != nil {
+		// stopDevice cannot be used here because the scanner may be used in a separate goroutine
+		if _, err := port.Write([]byte("STP\r\n")); err != nil {
 			log.Panicf("failed to stop device: %+v", err)
 		}
+		// TODO: check response from device to confirm it has stopped
 	}()
+	scanCh := backgroundScan(scanner)
 	log.Println("device started")
 
-	server, m, err := startMetricsServer(listenAddr)
-	if err != nil {
-		log.Panicf("failed to listen for metrics requests: %+v", err)
-	}
-	defer func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := server.Shutdown(ctx); err != nil {
-			log.Printf("failed to stop metrics server: %+v", err)
-		}
-	}()
-	log.Printf("metrics server listening on %s", listenAddr)
-
-	// Stop the device when the process receives a termination signal.
-	var signalExitCode atomic.Int32
+	// Start HTTP server for Prometheus metrics.
+	server := createServer(listenAddr, reg)
+	serverErrCh := make(chan error, 1)
 	go func() {
-		sig := <-sigCh
-		signalExitCode.Store(int32(exitCodeForSignal(sig)))
-
-		// send STP command
-		if _, err := p.Write([]byte("STP\r\n")); err != nil {
-			log.Printf("failed to send STP command: %+v", err)
+		if err := server.ListenAndServe(); err != nil {
+			serverErrCh <- err
 		}
 	}()
+	log.Printf("HTTP server listening on %s", listenAddr)
 
-	for s.Scan() {
-		text := s.Text()
-		ts := time.Now()
+	for {
+		// Wait for termination signal, message from scanner, or server error.
+		select {
+		case <-ctx.Done():
+			shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
 
-		if strings.HasPrefix(text, "OK STP") {
-			// the device was stopped by STP command after a termination signal.
-			log.Println("device stopped")
-			deviceStopped = true
-			return int(signalExitCode.Load())
+			log.Println("shutting down HTTP server...")
+			if err := server.Shutdown(shutdownCtx); err != nil {
+				log.Panicf("failed to shutdown HTTP server: %+v", err)
+			}
+			return
+		case result := <-scanCh:
+			if result.Err != nil {
+				log.Panicf("failed to read from serial device: %+v", result.Err)
+			}
+
+			text := result.Value
+			ts := time.Now()
+
+			msg, err := parseMessage(text)
+			if err != nil {
+				log.Panicf("failed to parse message `%v`: %+v", text, err)
+			}
+
+			updateMetrics(m, ts, msg)
+		case err := <-serverErrCh:
+			log.Panicf("HTTP server error: %+v", err)
 		}
-
-		msg, err := parseMessage(text)
-		if err != nil {
-			log.Panicf("failed to parse message `%v`: %+v", text, err)
-		}
-
-		updateMetrics(m, ts, msg)
 	}
-
-	if s.Err() == nil {
-		log.Panicf("failed to read from serial device: reached EOF")
-	}
-	log.Panicf("failed to read from serial device: %+v", s.Err())
-	return 1
 }
 
-func exitCodeForSignal(sig os.Signal) int {
-	if s, ok := sig.(syscall.Signal); ok {
-		return 128 + int(s)
+func parseArgs() (device string, listenAddr string) {
+	if len(os.Args) < 2 || len(os.Args) > 3 {
+		log.Fatalf("usage: %v /path/to/serial_device [listen_addr]", os.Args[0])
 	}
-	return 1
+
+	device = os.Args[1]
+	listenAddr = ":9126"
+	if len(os.Args) == 3 {
+		listenAddr = os.Args[2]
+	}
+	return
 }
 
-func startMetricsServer(addr string) (*http.Server, *metrics, error) {
-	server, m := createMetricsServer(addr)
-
-	listener, err := net.Listen("tcp", addr)
-	if err != nil {
-		return nil, nil, err
-	}
+func backgroundScan(scanner *bufio.Scanner) <-chan Result[string] {
+	ch := make(chan Result[string], 1)
 
 	go func() {
-		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Panicf("failed to serve metrics requests: %+v", err)
+		for scanner.Scan() {
+			ch <- Result[string]{Value: scanner.Text(), Err: nil}
 		}
+		if err := scanner.Err(); err != nil {
+			ch <- Result[string]{Value: "", Err: err}
+		} else {
+			ch <- Result[string]{Value: "", Err: io.EOF}
+		}
+		close(ch)
 	}()
 
-	return server, m, nil
+	return ch
+}
+
+func createServer(addr string, reg *prometheus.Registry) *http.Server {
+	mux := http.NewServeMux()
+	mux.Handle("/metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
+
+	server := &http.Server{
+		Addr:              addr,
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+
+	return server
+}
+
+type Result[T any] struct {
+	Value T
+	Err   error
 }
