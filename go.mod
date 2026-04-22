@@ -1,4 +1,4 @@
-module github.com/ciffelia/co2co2
+module github.com/ciffelia/ud-co2s-exporter
 
 go 1.20
 

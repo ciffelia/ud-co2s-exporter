@@ -24,6 +24,6 @@ eot
 
 FROM gcr.io/distroless/static-debian11:latest
 
-COPY --from=builder /build/out/co2co2 /usr/local/bin/
+COPY --from=builder /build/out/ud-co2s-exporter /usr/local/bin/
 
-ENTRYPOINT ["/usr/local/bin/co2co2"]
+ENTRYPOINT ["/usr/local/bin/ud-co2s-exporter"]
