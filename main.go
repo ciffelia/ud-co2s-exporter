@@ -59,7 +59,7 @@ func main() {
 	log.Printf("HTTP server listening on %s", listenAddr)
 
 	for {
-		// Wait for termination signal, message from scanner, or server error.
+		// Wait for termination signal, readings from scanner, or server error.
 		select {
 		case <-ctx.Done():
 			shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -78,12 +78,12 @@ func main() {
 			text := string(result.Value)
 			ts := time.Now()
 
-			msg, err := parseMessage(text)
+			readings, err := parseReadings(text)
 			if err != nil {
-				log.Panicf("failed to parse message `%v`: %+v", text, err)
+				log.Panicf("failed to parse readings `%v`: %+v", text, err)
 			}
 
-			updateMetrics(m, ts, msg)
+			updateMetrics(m, ts, readings)
 		case err := <-serverErrCh:
 			log.Panicf("HTTP server error: %+v", err)
 		}

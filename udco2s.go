@@ -17,7 +17,7 @@ type udco2s struct {
 	scanCh <-chan result[[]byte]
 }
 
-type udco2sMessage struct {
+type udco2sReadings struct {
 	co2         int64
 	humidity    float64
 	temperature float64
@@ -160,12 +160,12 @@ func (d *udco2s) scanResponse(ctx context.Context) error {
 	}
 }
 
-var messageRegexp = regexp.MustCompile(`CO2=(\d+),HUM=([\d.]+),TMP=([\d.-]+)`)
+var readingsRegexp = regexp.MustCompile(`CO2=(\d+),HUM=([\d.]+),TMP=([\d.-]+)`)
 
-func parseMessage(text string) (*udco2sMessage, error) {
-	m := messageRegexp.FindStringSubmatch(text)
+func parseReadings(text string) (*udco2sReadings, error) {
+	m := readingsRegexp.FindStringSubmatch(text)
 	if m == nil {
-		return nil, fmt.Errorf("message does not match expected pattern")
+		return nil, fmt.Errorf("readings do not match expected pattern")
 	}
 
 	co2, err := strconv.ParseInt(m[1], 10, 64)
@@ -181,7 +181,7 @@ func parseMessage(text string) (*udco2sMessage, error) {
 		return nil, fmt.Errorf("failed to parse temperature value: %w", err)
 	}
 
-	return &udco2sMessage{
+	return &udco2sReadings{
 		co2:         co2,
 		humidity:    humidity,
 		temperature: temperature,

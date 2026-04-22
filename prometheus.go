@@ -41,7 +41,7 @@ func newMetrics(reg prometheus.Registerer) *metrics {
 	return m
 }
 
-func updateMetrics(m *metrics, ts time.Time, msg *udco2sMessage) {
+func updateMetrics(m *metrics, ts time.Time, msg *udco2sReadings) {
 	m.co2.Set(float64(msg.co2))
 	m.temperature.Set(msg.temperature)
 	m.humidity.Set(msg.humidity)
