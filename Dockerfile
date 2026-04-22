@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.5
+# syntax=docker/dockerfile:1
 FROM --platform=$BUILDPLATFORM golang:1.20-alpine AS builder
 
 WORKDIR /build
