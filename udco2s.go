@@ -59,15 +59,14 @@ func sendCommand(p serial.Port, s *bufio.Scanner, command string) error {
 
 	time.Sleep(100 * time.Millisecond)
 
-	for s.Scan() {
+	if s.Scan() {
 		t := s.Text()
 		if strings.HasPrefix(t, "OK") {
 			return nil
 		} else if strings.HasPrefix(t, "NG") {
 			return fmt.Errorf("failed to execute command `%v`", command)
-		} else {
-			return fmt.Errorf("unexpected response from device: `%v`", t)
 		}
+		return fmt.Errorf("unexpected response from device: `%v`", t)
 	}
 
 	if err := s.Err(); err != nil {
