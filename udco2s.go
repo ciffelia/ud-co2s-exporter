@@ -99,12 +99,12 @@ func (d *udco2s) sendAndScan(ctx context.Context, command string) error {
 		return fmt.Errorf("device is not started")
 	}
 
-	if err := d.sendCommand("STP"); err != nil {
-		return fmt.Errorf("failed to send STP command: %w", err)
+	if err := d.sendCommand(command); err != nil {
+		return fmt.Errorf("failed to send %s command: %w", command, err)
 	}
 	time.Sleep(100 * time.Millisecond)
 	if err := d.scanResponse(ctx); err != nil {
-		return fmt.Errorf("failed to receive response for STP command: %w", err)
+		return fmt.Errorf("failed to receive response for %s command: %w", command, err)
 	}
 
 	return nil
