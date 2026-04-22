@@ -15,7 +15,7 @@ import (
 )
 
 func main() {
-	device, listenAddr := parseArgs()
+	portName, listenAddr := parseArgs()
 
 	signals := []os.Signal{syscall.SIGHUP, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM}
 	ctx, stop := signal.NotifyContext(context.Background(), signals...)
@@ -30,26 +30,22 @@ func main() {
 	m := newMetrics(reg)
 
 	// Open serial port to the UD-CO2S device.
-	port, err := openSerialPort(device)
+	device, err := newUdco2s(portName)
 	if err != nil {
-		log.Panicf("failed to open serial device `%v`: %+v", device, err)
+		log.Panicf("failed to connect to UD-CO2S device `%v`: %+v", portName, err)
 	}
-	defer port.Close()
+	defer device.close()
 	log.Println("serial port opened")
 
 	// Start reading from the device and updating metrics.
-	scanner, err := startDevice(port)
-	if err != nil {
+	if err := device.start(ctx); err != nil {
 		log.Panicf("failed to start device: %+v", err)
 	}
 	defer func() {
-		// stopDevice cannot be used here because the scanner may be used in a separate goroutine
-		if _, err := port.Write([]byte("STP\r\n")); err != nil {
+		if err := device.stop(context.WithoutCancel(ctx)); err != nil {
 			log.Panicf("failed to stop device: %+v", err)
 		}
-		// TODO: check response from device to confirm it has stopped
 	}()
-	scanCh := backgroundScan(scanner)
 	log.Println("device started")
 
 	// Start HTTP server for Prometheus metrics.
@@ -74,7 +70,7 @@ func main() {
 				log.Panicf("failed to shutdown HTTP server: %+v", err)
 			}
 			return
-		case result := <-scanCh:
+		case result := <-device.scanCh:
 			if result.Err != nil {
 				log.Panicf("failed to read from serial device: %+v", result.Err)
 			}
@@ -94,12 +90,12 @@ func main() {
 	}
 }
 
-func parseArgs() (device string, listenAddr string) {
+func parseArgs() (portName string, listenAddr string) {
 	if len(os.Args) < 2 || len(os.Args) > 3 {
 		log.Fatalf("usage: %v /path/to/serial_device [listen_addr]", os.Args[0])
 	}
 
-	device = os.Args[1]
+	portName = os.Args[1]
 	listenAddr = ":9126"
 	if len(os.Args) == 3 {
 		listenAddr = os.Args[2]

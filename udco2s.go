@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -11,13 +12,18 @@ import (
 	"go.bug.st/serial"
 )
 
-type message struct {
+type udco2s struct {
+	port   serial.Port
+	scanCh <-chan result[[]byte]
+}
+
+type udco2sMessage struct {
 	co2         int64
 	humidity    float64
 	temperature float64
 }
 
-func openSerialPort(portName string) (serial.Port, error) {
+func newUdco2s(portName string) (*udco2s, error) {
 	p, err := serial.Open(portName, &serial.Mode{
 		BaudRate: 115200,
 		DataBits: 8,
@@ -25,59 +31,119 @@ func openSerialPort(portName string) (serial.Port, error) {
 		Parity:   serial.NoParity,
 	})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("failed to open serial port: %w", err)
 	}
 
 	if err := p.SetReadTimeout(10 * time.Second); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("failed to set read timeout: %w", err)
 	}
 
-	return p, nil
+	return &udco2s{
+		port:   p,
+		scanCh: nil,
+	}, nil
 }
 
-func startDevice(p serial.Port) (*bufio.Scanner, error) {
-	s := bufio.NewScanner(p)
-
-	if err := sendCommand(p, s, "STP"); err != nil {
-		return nil, err
-	}
-	if err := sendCommand(p, s, "STA"); err != nil {
-		return nil, err
+func (d *udco2s) close() error {
+	if err := d.port.Close(); err != nil {
+		return fmt.Errorf("failed to close serial port: %w", err)
 	}
 
-	return s, nil
+	d.port = nil
+
+	return nil
 }
 
-func stopDevice(p serial.Port, s *bufio.Scanner) error {
-	return sendCommand(p, s, "STP")
-}
-
-func sendCommand(p serial.Port, s *bufio.Scanner, command string) error {
-	if _, err := p.Write([]byte(command + "\r\n")); err != nil {
-		return err
+func (d *udco2s) start(ctx context.Context) error {
+	if d.port == nil {
+		return fmt.Errorf("device is closed")
+	}
+	if d.scanCh != nil {
+		return fmt.Errorf("device is already started")
 	}
 
+	d.scanCh = backgroundScan(bufio.NewScanner(d.port))
+
+	if err := d.sendAndScan(ctx, "STP"); err != nil {
+		return fmt.Errorf("failed to send STP command: %w", err)
+	}
+	if err := d.sendAndScan(ctx, "STA"); err != nil {
+		return fmt.Errorf("failed to send STA command: %w", err)
+	}
+
+	return nil
+}
+
+func (d *udco2s) stop(ctx context.Context) error {
+	if d.port == nil {
+		return fmt.Errorf("device is closed")
+	}
+	if d.scanCh == nil {
+		return fmt.Errorf("device is not started")
+	}
+
+	if err := d.sendAndScan(ctx, "STP"); err != nil {
+		return fmt.Errorf("failed to send STP command: %w", err)
+	}
+
+	d.scanCh = nil
+
+	return nil
+}
+
+func (d *udco2s) sendAndScan(ctx context.Context, command string) error {
+	if d.port == nil {
+		return fmt.Errorf("device is closed")
+	}
+	if d.scanCh == nil {
+		return fmt.Errorf("device is not started")
+	}
+
+	if err := d.sendCommand("STP"); err != nil {
+		return fmt.Errorf("failed to send STP command: %w", err)
+	}
 	time.Sleep(100 * time.Millisecond)
-
-	if s.Scan() {
-		t := s.Text()
-		if strings.HasPrefix(t, "OK") {
-			return nil
-		} else if strings.HasPrefix(t, "NG") {
-			return fmt.Errorf("failed to execute command `%v`", command)
-		}
-		return fmt.Errorf("unexpected response from device: `%v`", t)
+	if err := d.scanResponse(ctx); err != nil {
+		return fmt.Errorf("failed to receive response for STP command: %w", err)
 	}
 
-	if err := s.Err(); err != nil {
-		return err
+	return nil
+}
+
+func (d *udco2s) sendCommand(command string) error {
+	if d.port == nil {
+		return fmt.Errorf("device is closed")
 	}
-	return fmt.Errorf("no response from device for command `%v`", command)
+
+	if _, err := d.port.Write([]byte(command + "\r\n")); err != nil {
+		return fmt.Errorf("failed to write to device: %w", err)
+	}
+
+	return nil
+}
+
+func (d *udco2s) scanResponse(ctx context.Context) error {
+	if d.scanCh == nil {
+		return fmt.Errorf("device is not started")
+	}
+
+	result := <-d.scanCh
+	if result.Err != nil {
+		return fmt.Errorf("failed to read from device: %w", result.Err)
+	}
+
+	t := string(result.Value)
+	if strings.HasPrefix(t, "OK") {
+		return nil
+	} else if strings.HasPrefix(t, "NG") {
+		return fmt.Errorf("device responded with NG")
+	}
+	return fmt.Errorf("unexpected response from device: `%v`", t)
 }
 
 var messageRegexp = regexp.MustCompile(`CO2=(\d+),HUM=([\d.]+),TMP=([\d.-]+)`)
 
-func parseMessage(text string) (*message, error) {
+func parseMessage(text string) (*udco2sMessage, error) {
 	m := messageRegexp.FindStringSubmatch(text)
 	if m == nil {
 		return nil, fmt.Errorf("message does not match expected pattern")
@@ -85,18 +151,18 @@ func parseMessage(text string) (*message, error) {
 
 	co2, err := strconv.ParseInt(m[1], 10, 64)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("failed to parse CO2 value: %w", err)
 	}
 	humidity, err := strconv.ParseFloat(m[2], 64)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("failed to parse humidity value: %w", err)
 	}
 	temperature, err := strconv.ParseFloat(m[3], 64)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("failed to parse temperature value: %w", err)
 	}
 
-	return &message{
+	return &udco2sMessage{
 		co2:         co2,
 		humidity:    humidity,
 		temperature: temperature,
