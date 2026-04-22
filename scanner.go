@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"io"
 )
 
@@ -15,7 +16,7 @@ func backgroundScan(scanner *bufio.Scanner) <-chan result[[]byte] {
 
 	go func() {
 		for scanner.Scan() {
-			ch <- result[[]byte]{Value: scanner.Bytes()}
+			ch <- result[[]byte]{Value: bytes.Clone(scanner.Bytes())}
 		}
 		if err := scanner.Err(); err != nil {
 			ch <- result[[]byte]{Err: err}
