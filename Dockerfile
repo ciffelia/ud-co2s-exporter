@@ -22,7 +22,7 @@ RUN <<eot
     CGO_ENABLED=0 go build -o ./out/ ./...
 eot
 
-FROM gcr.io/distroless/static-debian11:latest
+FROM gcr.io/distroless/static-debian12:latest
 
 COPY --from=builder /build/out/ud-co2s-exporter /usr/local/bin/
 
