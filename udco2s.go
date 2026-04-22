@@ -3,11 +3,12 @@ package main
 import (
 	"bufio"
 	"fmt"
-	"go.bug.st/serial"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"go.bug.st/serial"
 )
 
 type message struct {
@@ -17,19 +18,24 @@ type message struct {
 }
 
 func openSerialPort(portName string) (serial.Port, error) {
-	return serial.Open(portName, &serial.Mode{
+	p, err := serial.Open(portName, &serial.Mode{
 		BaudRate: 115200,
 		DataBits: 8,
 		StopBits: serial.OneStopBit,
 		Parity:   serial.NoParity,
 	})
-}
+	if err != nil {
+		return nil, err
+	}
 
-func startDevice(p serial.Port) (*bufio.Scanner, error) {
 	if err := p.SetReadTimeout(10 * time.Second); err != nil {
 		return nil, err
 	}
 
+	return p, nil
+}
+
+func startDevice(p serial.Port) (*bufio.Scanner, error) {
 	s := bufio.NewScanner(p)
 
 	for _, c := range []string{"STP", "STA"} {
