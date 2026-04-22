@@ -62,6 +62,9 @@ func (d *udco2s) start(ctx context.Context) error {
 		return fmt.Errorf("device is already started")
 	}
 
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
 	d.scanCh = backgroundScan(bufio.NewScanner(d.port))
 
 	if err := d.sendAndScan(ctx, "STP"); err != nil {
@@ -87,6 +90,9 @@ func (d *udco2s) stop(ctx context.Context) error {
 	if d.scanCh == nil {
 		return fmt.Errorf("device is not started")
 	}
+
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
 
 	if err := d.sendAndScan(ctx, "STP"); err != nil {
 		return fmt.Errorf("failed to send STP command: %w", err)
