@@ -1,9 +1,7 @@
 package main
 
 import (
-	"bufio"
 	"context"
-	"io"
 	"log"
 	"net/http"
 	"os"
@@ -81,7 +79,7 @@ func main() {
 				log.Panicf("failed to read from serial device: %+v", result.Err)
 			}
 
-			text := result.Value
+			text := string(result.Value)
 			ts := time.Now()
 
 			msg, err := parseMessage(text)
@@ -109,24 +107,6 @@ func parseArgs() (device string, listenAddr string) {
 	return
 }
 
-func backgroundScan(scanner *bufio.Scanner) <-chan Result[string] {
-	ch := make(chan Result[string], 1)
-
-	go func() {
-		for scanner.Scan() {
-			ch <- Result[string]{Value: scanner.Text(), Err: nil}
-		}
-		if err := scanner.Err(); err != nil {
-			ch <- Result[string]{Value: "", Err: err}
-		} else {
-			ch <- Result[string]{Value: "", Err: io.EOF}
-		}
-		close(ch)
-	}()
-
-	return ch
-}
-
 func createServer(addr string, reg *prometheus.Registry) *http.Server {
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
@@ -138,9 +118,4 @@ func createServer(addr string, reg *prometheus.Registry) *http.Server {
 	}
 
 	return server
-}
-
-type Result[T any] struct {
-	Value T
-	Err   error
 }
