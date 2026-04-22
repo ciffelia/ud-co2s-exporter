@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
@@ -56,7 +58,7 @@ func run() int {
 	}()
 	log.Println("device started")
 
-	server, err := startMetricsServer(listenAddr)
+	server, m, err := startMetricsServer(listenAddr)
 	if err != nil {
 		log.Panicf("failed to listen for metrics requests: %+v", err)
 	}
@@ -97,7 +99,7 @@ func run() int {
 			log.Panicf("failed to parse message `%v`: %+v", text, err)
 		}
 
-		UpdateMetrics(ts, msg)
+		updateMetrics(m, ts, msg)
 	}
 
 	if s.Err() == nil {
@@ -114,9 +116,17 @@ func exitCodeForSignal(sig os.Signal) int {
 	return 1
 }
 
-func startMetricsServer(addr string) (*http.Server, error) {
+func startMetricsServer(addr string) (*http.Server, *metrics, error) {
+	reg := prometheus.NewRegistry()
+	reg.MustRegister(
+		collectors.NewGoCollector(),
+		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
+	)
+
+	m := newMetrics(reg)
+
 	mux := http.NewServeMux()
-	mux.Handle("/metrics", promhttp.Handler())
+	mux.Handle("/metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
 
 	server := &http.Server{
 		Addr:              addr,
@@ -126,14 +136,14 @@ func startMetricsServer(addr string) (*http.Server, error) {
 
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	go func() {
 		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Printf("failed to serve metrics requests: %+v", err)
+			log.Panicf("failed to serve metrics requests: %+v", err)
 		}
 	}()
 
-	return server, nil
+	return server, m, nil
 }
