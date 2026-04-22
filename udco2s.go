@@ -67,8 +67,14 @@ func (d *udco2s) start(ctx context.Context) error {
 	if err := d.sendAndScan(ctx, "STP"); err != nil {
 		return fmt.Errorf("failed to execute STP command: %w", err)
 	}
-	if err := d.sendAndScan(ctx, "STA"); err != nil {
+
+	if err := d.sendCommand("STA"); err != nil {
 		return fmt.Errorf("failed to send STA command: %w", err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if err := d.scanResponse(ctx); err != nil {
+		_ = d.sendCommand("STP")
+		return fmt.Errorf("failed to receive response for STA command: %w", err)
 	}
 
 	return nil
