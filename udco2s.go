@@ -38,10 +38,11 @@ func openSerialPort(portName string) (serial.Port, error) {
 func startDevice(p serial.Port) (*bufio.Scanner, error) {
 	s := bufio.NewScanner(p)
 
-	for _, c := range []string{"STP", "STA"} {
-		if err := sendCommand(p, s, c); err != nil {
-			return nil, err
-		}
+	if err := sendCommand(p, s, "STP"); err != nil {
+		return nil, err
+	}
+	if err := sendCommand(p, s, "STA"); err != nil {
+		return nil, err
 	}
 
 	return s, nil
