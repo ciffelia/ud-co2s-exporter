@@ -55,7 +55,7 @@ func sendCommand(p serial.Port, s *bufio.Scanner, command string) error {
 	for s.Scan() {
 		t := s.Text()
 		if strings.HasPrefix(t, "OK") {
-			break
+			return nil
 		} else if strings.HasPrefix(t, "NG") {
 			return fmt.Errorf("failed to execute command `%v`", command)
 		} else {
@@ -63,7 +63,10 @@ func sendCommand(p serial.Port, s *bufio.Scanner, command string) error {
 		}
 	}
 
-	return nil
+	if err := s.Err(); err != nil {
+		return err
+	}
+	return fmt.Errorf("no response from device for command `%v`", command)
 }
 
 var messageRegexp = regexp.MustCompile(`CO2=(\d+),HUM=([\d.]+),TMP=([\d.-]+)`)

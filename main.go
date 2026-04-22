@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -15,6 +17,10 @@ import (
 )
 
 func main() {
+	os.Exit(run())
+}
+
+func run() int {
 	if len(os.Args) < 2 || len(os.Args) > 3 {
 		log.Fatalf("usage: %v /path/to/serial_device [listen_addr]", os.Args[0])
 	}
@@ -24,8 +30,9 @@ func main() {
 		listenAddr = os.Args[2]
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGHUP, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM)
-	defer stop()
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGHUP, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM)
+	defer signal.Stop(sigCh)
 
 	p, err := openSerialPort(device)
 	if err != nil {
@@ -38,14 +45,21 @@ func main() {
 	if err != nil {
 		log.Panicf("failed to start device: %+v", err)
 	}
+	deviceStopped := false
 	defer func() {
+		if deviceStopped {
+			return
+		}
 		if err := stopDevice(p, s); err != nil {
 			log.Panicf("failed to stop device: %+v", err)
 		}
 	}()
 	log.Println("device started")
 
-	server := startMetricsServer(listenAddr)
+	server, err := startMetricsServer(listenAddr)
+	if err != nil {
+		log.Panicf("failed to listen for metrics requests: %+v", err)
+	}
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -56,8 +70,10 @@ func main() {
 	log.Printf("metrics server listening on %s", listenAddr)
 
 	// Stop the device when the process receives a termination signal.
+	var signalExitCode atomic.Int32
 	go func() {
-		<-ctx.Done()
+		sig := <-sigCh
+		signalExitCode.Store(int32(exitCodeForSignal(sig)))
 
 		// send STP command
 		if _, err := p.Write([]byte("STP\r\n")); err != nil {
@@ -70,10 +86,10 @@ func main() {
 		ts := time.Now()
 
 		if strings.HasPrefix(text, "OK STP") {
-			// the device was stopped by STP command (due to SIGINT)
+			// the device was stopped by STP command after a termination signal.
 			log.Println("device stopped")
-			p.Close()
-			os.Exit(130)
+			deviceStopped = true
+			return int(signalExitCode.Load())
 		}
 
 		msg, err := parseMessage(text)
@@ -88,9 +104,17 @@ func main() {
 		log.Panicf("failed to read from serial device: reached EOF")
 	}
 	log.Panicf("failed to read from serial device: %+v", s.Err())
+	return 1
 }
 
-func startMetricsServer(addr string) *http.Server {
+func exitCodeForSignal(sig os.Signal) int {
+	if s, ok := sig.(syscall.Signal); ok {
+		return 128 + int(s)
+	}
+	return 1
+}
+
+func startMetricsServer(addr string) (*http.Server, error) {
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", promhttp.Handler())
 
@@ -100,11 +124,16 @@ func startMetricsServer(addr string) *http.Server {
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+
 	go func() {
-		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Panicf("failed to listen for metrics requests: %+v", err)
+		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Printf("failed to serve metrics requests: %+v", err)
 		}
 	}()
 
-	return server
+	return server, nil
 }
