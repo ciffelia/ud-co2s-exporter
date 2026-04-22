@@ -74,12 +74,12 @@ jobs:
           go-version-file: "go.mod"
 
       - name: Build
-        run: CGO_ENABLED=0 ${{ matrix.go-env.env }} go build -o out/
+        run: CGO_ENABLED=0 ${{ matrix.go-env.env }} go build ./...
 
       - uses: actions/upload-artifact@v6
         with:
           name: ${{ matrix.go-env.name }}
-          path: out/**/*
+          path: ud-co2s-exporter
 
   docker-build-push:
     needs: [ go-mod-tidy, go-fmt, go-build ]

@@ -19,11 +19,11 @@ RUN <<eot
       *            ) echo "unsupported platform $TARGETPLATFORM"; exit 1;;
     esac
 
-    CGO_ENABLED=0 go build -o ./out/ ./...
+    CGO_ENABLED=0 go build ./...
 eot
 
 FROM gcr.io/distroless/static-debian12:latest
 
-COPY --from=builder /build/out/ud-co2s-exporter /usr/local/bin/
+COPY --from=builder /build/ud-co2s-exporter /usr/local/bin/
 
 ENTRYPOINT ["/usr/local/bin/ud-co2s-exporter"]
