@@ -2,22 +2,30 @@ package main
 
 import (
 	"context"
-	"github.com/DataDog/datadog-api-client-go/v2/api/datadog"
+	"errors"
 	"log"
+	"net/http"
 	"os"
 	"os/signal"
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
 func main() {
-	if len(os.Args) != 2 {
-		log.Fatalf("usage: %v /path/to/serial_device", os.Args[0])
+	if len(os.Args) < 2 || len(os.Args) > 3 {
+		log.Fatalf("usage: %v /path/to/serial_device [listen_addr]", os.Args[0])
 	}
 	device := os.Args[1]
+	listenAddr := ":9126"
+	if len(os.Args) == 3 {
+		listenAddr = os.Args[2]
+	}
 
-	ctx := datadog.NewDefaultContext(context.Background())
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGHUP, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM)
+	defer stop()
 
 	p, err := openSerialPort(device)
 	if err != nil {
@@ -37,24 +45,29 @@ func main() {
 	}()
 	log.Println("device started")
 
-	// trap SIGINT
-	go func() {
-		sigCh := make(chan os.Signal, 1)
-		signal.Notify(sigCh, syscall.SIGHUP, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM)
+	server := startMetricsServer(listenAddr)
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := server.Shutdown(ctx); err != nil {
+			log.Printf("failed to stop metrics server: %+v", err)
+		}
+	}()
+	log.Printf("metrics server listening on %s", listenAddr)
 
-		<-sigCh
+	// Stop the device when the process receives a termination signal.
+	go func() {
+		<-ctx.Done()
 
 		// send STP command
 		if _, err := p.Write([]byte("STP\r\n")); err != nil {
-			panic(err)
+			log.Printf("failed to send STP command: %+v", err)
 		}
 	}()
 
-	jst := time.FixedZone("Asia/Tokyo", 9*60*60)
-	recordLastSubmittedAt := time.Unix(0, 0)
 	for s.Scan() {
-		ts := time.Now().In(jst)
 		text := s.Text()
+		ts := time.Now()
 
 		if strings.HasPrefix(text, "OK STP") {
 			// the device was stopped by STP command (due to SIGINT)
@@ -68,18 +81,7 @@ func main() {
 			log.Panicf("failed to parse message `%v`: %+v", text, err)
 		}
 
-		record := CreateRecord(ts, msg)
-		//if err := printRecord(record); err != nil {
-		//	log.Panicf("failed to print record: %+v", err)
-		//}
-
-		// submit metrics to DataDog every minute
-		if ts.Sub(recordLastSubmittedAt) > 1*time.Minute {
-			if err := SubmitRecord(ctx, record); err != nil {
-				log.Panicf("failed to send metrics to DataDog: %+v", err)
-			}
-			recordLastSubmittedAt = ts
-		}
+		UpdateMetrics(ts, msg)
 	}
 
 	if s.Err() == nil {
@@ -88,12 +90,21 @@ func main() {
 	log.Panicf("failed to read from serial device: %+v", s.Err())
 }
 
-//func printRecord(record *Record) error {
-//	b, err := json.Marshal(record)
-//	if err != nil {
-//		return err
-//	}
-//	fmt.Println(string(b))
-//
-//	return nil
-//}
+func startMetricsServer(addr string) *http.Server {
+	mux := http.NewServeMux()
+	mux.Handle("/metrics", promhttp.Handler())
+
+	server := &http.Server{
+		Addr:              addr,
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+
+	go func() {
+		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Panicf("failed to listen for metrics requests: %+v", err)
+		}
+	}()
+
+	return server
+}
