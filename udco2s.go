@@ -133,18 +133,25 @@ func (d *udco2s) scanResponse(ctx context.Context) error {
 		return fmt.Errorf("device is not started")
 	}
 
-	result := <-d.scanCh
-	if result.Err != nil {
-		return fmt.Errorf("failed to read from device: %w", result.Err)
-	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case result, ok := <-d.scanCh:
+		if !ok {
+			return fmt.Errorf("scanner stopped")
+		}
+		if result.Err != nil {
+			return fmt.Errorf("failed to read from device: %w", result.Err)
+		}
 
-	t := string(result.Value)
-	if strings.HasPrefix(t, "OK") {
-		return nil
-	} else if strings.HasPrefix(t, "NG") {
-		return fmt.Errorf("device responded with NG")
+		t := string(result.Value)
+		if strings.HasPrefix(t, "OK") {
+			return nil
+		} else if strings.HasPrefix(t, "NG") {
+			return fmt.Errorf("device responded with NG")
+		}
+		return fmt.Errorf("unexpected response from device: `%v`", t)
 	}
-	return fmt.Errorf("unexpected response from device: `%v`", t)
 }
 
 var messageRegexp = regexp.MustCompile(`CO2=(\d+),HUM=([\d.]+),TMP=([\d.-]+)`)
