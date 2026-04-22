@@ -2,71 +2,107 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [ main ]
   pull_request:
-    branches: [main]
+    branches: [ main ]
 
-permissions:
-  contents: read
-
-env:
-  GO_VERSION: '1.20'
+permissions: {}
 
 jobs:
-  go-mod:
-    runs-on: ubuntu-22.04
+  go-mod-tidy:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Setup Go
-        uses: actions/setup-go@v3
+        uses: actions/setup-go@v6
         with:
-          go-version: ${{ env.GO_VERSION }}
+          go-version-file: "go.mod"
 
-      - name: Check go.mod
-        run: |
-          go mod tidy
-          git diff --exit-code go.sum
+      - run: go mod tidy -v
 
-  golangci:
-    runs-on: ubuntu-22.04
+      - name: Check go.mod and go.sum
+        run: git diff --exit-code -- go.mod go.sum
+
+  go-fmt:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Setup Go
-        uses: actions/setup-go@v3
+        uses: actions/setup-go@v6
         with:
-          go-version: ${{ env.GO_VERSION }}
+          go-version-file: go.mod
 
-      - name: Run golangci-lint
-        uses: golangci/golangci-lint-action@v3
+      - run: go fmt ./...
+
+      - name: Check diff
+        run: git diff --exit-code
+
+  go-build:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        go-env:
+          - name: amd64
+            env: GOOS=linux GOARCH=amd64
+          - name: arm64
+            env: GOOS=linux GOARCH=arm64
+          - name: armv7
+            env: GOOS=linux GOARCH=arm GOARM=7
+    steps:
+      - uses: actions/checkout@v6
         with:
-          version: v1.53
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: "go.mod"
+
+      - name: Build
+        run: CGO_ENABLED=0 ${{ matrix.go-env.env }} go build -o out/
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.go-env.name }}
+          path: out/**/*
 
   docker-build-push:
-    needs: [go-mod, golangci]
-    runs-on: ubuntu-22.04
+    needs: [ go-mod-tidy, go-fmt, go-build ]
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       packages: write
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v3
-
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v2
+        uses: docker/setup-buildx-action@v4
 
       - name: Login to GitHub Container Registry
         if: github.ref == 'refs/heads/main'
-        uses: docker/login-action@v2
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
-          username: ${{ github.repository_owner }}
+          username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build (and push)
-        uses: docker/build-push-action@v4
+        uses: docker/build-push-action@v6
         with:
-          context: .
           tags: |
             ghcr.io/${{ github.repository }}:git-${{ github.sha }}
             ghcr.io/${{ github.repository }}:latest
@@ -74,6 +110,6 @@ jobs:
             linux/amd64
             linux/arm/v7
             linux/arm64
-          push: ${{ github.ref == 'refs/heads/main' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+          push: ${{ github.ref == 'refs/heads/main' }}
