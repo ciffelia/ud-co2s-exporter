@@ -65,7 +65,7 @@ func (d *udco2s) start(ctx context.Context) error {
 	d.scanCh = backgroundScan(bufio.NewScanner(d.port))
 
 	if err := d.sendAndScan(ctx, "STP"); err != nil {
-		return fmt.Errorf("failed to send STP command: %w", err)
+		return fmt.Errorf("failed to execute STP command: %w", err)
 	}
 	if err := d.sendAndScan(ctx, "STA"); err != nil {
 		return fmt.Errorf("failed to send STA command: %w", err)
