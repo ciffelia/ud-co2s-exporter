@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"regexp"
 	"strconv"
 	"strings"
@@ -127,8 +128,13 @@ func (d *udco2s) sendCommand(command string) error {
 		return fmt.Errorf("device is closed")
 	}
 
-	if _, err := d.port.Write([]byte(command + "\r\n")); err != nil {
+	msg := command + "\r\n"
+	n, err := io.WriteString(d.port, msg)
+	if err != nil {
 		return fmt.Errorf("failed to write to device: %w", err)
+	}
+	if n != len(msg) {
+		return fmt.Errorf("failed to write to device: %w", io.ErrShortWrite)
 	}
 
 	return nil
@@ -160,7 +166,7 @@ func (d *udco2s) scanResponse(ctx context.Context) error {
 	}
 }
 
-var readingsRegexp = regexp.MustCompile(`CO2=(\d+),HUM=([\d.]+),TMP=([\d.-]+)`)
+var readingsRegexp = regexp.MustCompile(`^CO2=(\d+),HUM=(\d+(?:\.\d+)?),TMP=(-?\d+(?:\.\d+)?)$`)
 
 func parseReadings(text string) (*udco2sReadings, error) {
 	m := readingsRegexp.FindStringSubmatch(text)
