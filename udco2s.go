@@ -6,6 +6,7 @@ import (
 	"go.bug.st/serial"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -53,10 +54,12 @@ func sendCommand(p serial.Port, s *bufio.Scanner, command string) error {
 
 	for s.Scan() {
 		t := s.Text()
-		if t[:2] == "OK" {
+		if strings.HasPrefix(t, "OK") {
 			break
-		} else if t[:2] == "NG" {
+		} else if strings.HasPrefix(t, "NG") {
 			return fmt.Errorf("failed to execute command `%v`", command)
+		} else {
+			return fmt.Errorf("unexpected response from device: `%v`", t)
 		}
 	}
 

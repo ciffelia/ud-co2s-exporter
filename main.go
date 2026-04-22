@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -55,7 +56,7 @@ func main() {
 		ts := time.Now().In(jst)
 		text := s.Text()
 
-		if text[:6] == "OK STP" {
+		if strings.HasPrefix(text, "OK STP") {
 			// the device was stopped by STP command (due to SIGINT)
 			log.Println("device stopped")
 			p.Close()
