@@ -1,0 +1,10 @@
+services:
+  ud-co2s-exporter:
+    image: ghcr.io/ciffelia/ud-co2s-exporter:latest
+    build: .
+    restart: unless-stopped
+    command: [ /dev/ttyACM0 ]
+    devices:
+      - /dev/ttyACM0:/dev/ttyACM0
+    ports:
+      - 9126:9126
