@@ -34,7 +34,7 @@ func main() {
 	if err != nil {
 		log.Panicf("failed to connect to UD-CO2S device `%v`: %+v", portName, err)
 	}
-	defer device.close()
+	defer device.close(context.WithoutCancel(ctx))
 	log.Println("serial port opened")
 
 	// Start reading from the device and updating metrics.

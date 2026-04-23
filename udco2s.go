@@ -45,7 +45,17 @@ func newUdco2s(portName string) (*udco2s, error) {
 	}, nil
 }
 
-func (d *udco2s) close() error {
+func (d *udco2s) close(ctx context.Context) error {
+	if d.port == nil {
+		return fmt.Errorf("device is already closed")
+	}
+
+	if d.scanCh != nil {
+		if err := d.stop(ctx); err != nil {
+			return fmt.Errorf("failed to stop device: %w", err)
+		}
+	}
+
 	if err := d.port.Close(); err != nil {
 		return fmt.Errorf("failed to close serial port: %w", err)
 	}
