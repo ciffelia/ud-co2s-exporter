@@ -1,0 +1,18 @@
+[Unit]
+Description=UD-CO2S Prometheus Exporter
+Documentation=https://github.com/ciffelia/ud-co2s-exporter
+
+[Service]
+ExecStart=/usr/local/bin/ud-co2s-exporter /dev/ttyACM0
+
+Restart=on-failure
+RestartSec=5s
+
+DynamicUser=yes
+SupplementaryGroups=dialout
+
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
